@@ -256,7 +256,8 @@ answered questions of one run (18 number and 11 ``why'' questions).}
 
 Our own steps, SQL and search, take less than 10 ms per question (\cref{tab:e3}). Everything else is
 LLM time: an LLM call takes 100 to 1,000 times longer. Running Qwen2.5-3B on the cloud CPU needs no
-API key, but it is slower and less accurate (54\%) than the same model on a laptop GPU (62\%). Without
+API key, but its LLM calls take about four times as long as on a laptop GPU, and it is less
+accurate (54\% against 62\%). Without
 the LLM, one Python process answers about 280 questions per second at 10 simultaneous users
 (\cref{tab:e4}). At 50 users it is saturated, because one Python process uses one core at a time;
 more processes or machines behind a load balancer are the next step.

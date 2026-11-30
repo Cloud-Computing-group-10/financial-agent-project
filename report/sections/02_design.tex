@@ -15,7 +15,7 @@ Source & What we use & Size \\
 \midrule
 \code{companyfacts.zip} & XBRL figures of every filer; we keep 10 metrics per 10-Q & 1.4 GB, 20,609 files \\
 \code{submissions.zip} & List of filings per company, to find each 10-Q document & 1.5 GB \\
-10-Q documents (EDGAR) & Text passages from the MD\&A section, for ``why'' questions & 140,226 filings \\
+10-Q documents (EDGAR) & Text passages from the MD\&A section, for ``why'' questions & about 140,000 filings \\
 FinanceBench~\cite{financebench} & 150 questions with analyst answers, 84 PDF filings & 160 MB \\
 \bottomrule
 \end{tabularx}
@@ -37,7 +37,7 @@ results in words. We download the main document of every 10-Q and split it into 
 \subsection{Main design choices}
 
 \Cref{tab:choices} lists the main decisions, the options we considered and the reasons for our
-choice. They are explained in the rest of this chapter.
+choice. They are explained in the rest of this section.
 
 {\small
 \begin{xltabular}{\linewidth}{>{\raggedright\arraybackslash}p{27mm}>{\raggedright\arraybackslash}p{30mm}>{\raggedright\arraybackslash}p{30mm}X}
@@ -235,7 +235,7 @@ difference of two such values and marked as derived.
 Table & Rows & Contents \\
 \midrule
 \code{companies}   & 9,695     & One row per SEC filer with 10-Qs since 2019: CIK, name, main ticker \\
-\code{documents}   & 140,520   & One row per filing: form, period, filing date, link, whether text is indexed \\
+\code{documents}   & about 140,000 & One row per filing: form, period, filing date, link, whether text is indexed \\
 \code{figures}     & 3,022,763 & One row per number: metric, XBRL tag, line label, period, value, unit, derived flag \\
 \code{metric\_tags}& 96,950    & Which XBRL tag each company uses for each metric, or why none fits \\
 \code{chunks}      & 4,550,888 & Passages of about 180 words with section, heading and a 384-dimension embedding \\
@@ -273,15 +273,18 @@ of every step with its time. A Streamlit web page shows this to the user (\cref{
 \begin{figure}[ht]
 \centering
 \includegraphics[width=0.85\linewidth]{figures/frontend.png}
-\caption{The web interface, running on the EC2 instance, with an answered ``why'' question: the
-answer with its references, the figures from the database and one of the cited passages.}
+\caption{The web interface with an answered ``why'' question, using the free default model
+(Qwen2.5-3B): the answer with its references, the figures from the database and one of the cited
+passages.}
 \label{fig:frontend}
 \end{figure}
 
 \subsection{Cloud architecture}
 
 Everything runs on one AWS EC2 virtual machine with Docker Compose, which starts the database, the
-API, the web page and, optionally, a local LLM server as separate containers (\cref{fig:cloud}). Amazon
+API, the web page and a local LLM server as separate containers (\cref{fig:cloud}). The local
+server, Ollama with Qwen2.5-3B, is the default LLM because it is free and needs no API key; Claude is
+chosen per request. Amazon
 S3 keeps a long-term copy of the downloaded data. We chose one large machine over a Spark cluster
 because the slowest step, downloading 140,000 documents, is limited by the SEC to 10 requests per
 second no matter how many machines send them, while one machine with many cores can do the
@@ -305,14 +308,14 @@ internet; we connect to it through an encrypted SSH tunnel.
   \end{scope}
   \node[c,text width=30mm] (sec)  at (0,2.4)  {SEC EDGAR\\bulk files, 10-Qs};
   \node[c] (s3)   at (0,-3.6) {S3\\raw data, Parquet};
-  \node[c] (llm)  at (6,2.4)  {Claude API\\(optional)};
+  \node[c] (llm)  at (6,2.4)  {Claude API\\(paid, optional)};
   \node[c] (user) at (12.2,0) {User / laptop\\(SSH tunnel)};
   \draw[arr] (sec)--(spark); \draw[arr] (spark)--(pg); \draw[arr] (api)--(pg);
   \draw[arr] (ui)--(api); \draw[arr] (api)--(oll); \draw[arr] (user)--(ui);
   \draw[arr] (api)--(llm); \draw[arr] (spark)--(s3);
 \end{tikzpicture}
-\caption{Deployment on one EC2 instance. The LLM is either the Claude API or Qwen served by Ollama on
-the same instance.}
+\caption{Deployment on one EC2 instance. The default LLM is Qwen served by Ollama on the same
+instance (free); the Claude API can be chosen instead.}
 \label{fig:cloud}
 \end{figure}
 

@@ -64,8 +64,8 @@ cd financial-agent-project && bash cloud/ec2_setup.sh
 ```
 
 Log out and in again. Create `.env` from `.env.example`: `SEC_USER_AGENT` with your name and email
-(needed for the downloads), and the API keys (`ANTHROPIC_API_KEY`, `HKUST_API_KEY`; needed for the
-app and the experiments). Then build the image:
+(needed for the downloads), and `ANTHROPIC_API_KEY` if you want to use Claude. The app itself needs none: its default LLM is the free Qwen2.5-3B in the `ollama`
+container (section 7). Then build the image:
 
 ```bash
 docker compose build
@@ -93,7 +93,7 @@ it stops (or you stop it), start it again: finished work is skipped.
 Options: `CORES=8` (Spark cores, default all), `FIRST_YEAR=2021` (fewer years, less download).
 
 Measured on c7i.8xlarge (32 vCPU): the Spark facts job takes 40 s for 20,609 company files
-(9,695 companies with 10-Qs since 2019, 140,436 filings, 3.0 million figures), loading them takes
+(9,695 companies with 10-Qs since 2019, about 140,000 filings, 3.0 million figures), loading them takes
 1 minute. The download runs at SEC's limit, about 4 minutes per batch of 2,000 filings (about 5
 hours in all). Embedding is the slow step: MD&A only (README 5.3) takes about 7 minutes per batch,
 about 9 hours in all. Spark processes finished batches while the download continues.
@@ -129,20 +129,18 @@ The same tunnel lets you query the cloud database from the laptop, e.g. to run t
 not open to the internet.
 
 
-## 7. Qwen on the instance's CPU (optional, plan E6)
+## 7. Qwen on the instance's CPU (the default LLM, plan E6)
 
-A fully self-hosted setup without any LLM API: Ollama serves Qwen on the CPU (no GPU needed).
-
-```bash
-docker compose --profile ollama up -d ollama
-```
+A fully self-hosted setup without any LLM API: Ollama serves Qwen on the CPU (no GPU needed). It is
+part of `docker compose up -d`; the `ollama-pull` service downloads `qwen2.5:3b-instruct` and
+`qwen2.5:7b-instruct` once (about 7 GB). To start only Ollama and watch the download:
 
 ```bash
-docker compose exec ollama ollama pull qwen2.5:3b-instruct
+docker compose up -d ollama ollama-pull && docker compose logs -f ollama-pull
 ```
 
-The API container reaches it at `http://ollama:11434/v1`; use the preset `ollama-3b` (or `ollama` for
-the 7B model after pulling `qwen2.5:7b-instruct`). The context is set to 16k tokens in
+The API container reaches it at `http://ollama:11434/v1` with the default preset `ollama-3b`
+(Qwen2.5-3B) or `ollama` (Qwen2.5-7B). The context is set to 16k tokens in
 docker-compose.yml, so document QA prompts are not cut.
 
 

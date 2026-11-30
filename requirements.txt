@@ -1,20 +1,20 @@
-# Core: workflow, API, frontend, ingestion
-anthropic>=2.8
-pydantic>=2
-requests
-python-dotenv
-beautifulsoup4
-lxml
-rank_bm25
-fastembed>=0.9          # sentence embeddings with ONNX on the CPU (no torch needed)
-psycopg[binary]>=3.2
-pgvector>=0.4
-fastapi
-uvicorn
-streamlit>=1.40
-pyarrow                 # reads the Parquet output of the Spark job
+# Core: workflow, API, frontend, ingestion. Pinned to the versions of the reported runs.
+anthropic==2.9.0
+pydantic==2.14.3
+requests==2.34.2
+python-dotenv==1.2.4
+beautifulsoup4==4.15.0
+lxml==6.1.3
+rank_bm25==0.2.2
+fastembed==0.9.1        # sentence embeddings with ONNX on the CPU (no torch needed)
+psycopg[binary]==3.3.9
+pgvector==0.5.1
+fastapi==0.163.1
+uvicorn==0.54.0
+streamlit==1.67.0
+pyarrow==26.0.1         # reads the Parquet output of the Spark job
 
 # Development
-pytest
-pypdf[crypto]>=5    # FinanceBench documents are PDFs
-fonttools          # lets pypdf read all PDF fonts
+pytest==9.2.0
+pypdf[crypto]==7.1.1    # FinanceBench documents are PDFs
+fonttools==4.68.0       # lets pypdf read all PDF fonts

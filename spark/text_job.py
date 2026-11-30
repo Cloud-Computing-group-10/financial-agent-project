@@ -1,8 +1,7 @@
 """Spark job: split the downloaded 10-Qs into passages and embed them, one batch at a time.
 
-On one machine (Spark uses N cores; leave out --cores to use all of them):
+Spark in local mode on one machine (leave out --cores to use all of them):
   python spark/text_job.py --input data/bulk/text/raw --output data/bulk/text/chunks --cores 16
-On EMR (see docs/CLOUD.md), with s3:// paths.
 
 Input: text/raw/batch=NNNN/<accession>.htm.gz from `python -m finqa.filings download`.
 Each filing is split with finqa.text.filing_chunks() and every passage is embedded with
@@ -62,7 +61,7 @@ def embed_partition(rows):
 
 # ---------------------------------------------------------------------------- batches
 def _fs(spark: SparkSession, path: str):
-    """Hadoop file system for a local or s3:// path, so the same code runs on a laptop and on EMR."""
+    """Spark's (Hadoop) file system for a path, to list folders and check for _DONE/_SUCCESS files."""
     jpath = spark._jvm.org.apache.hadoop.fs.Path(path)
     return jpath.getFileSystem(spark._jsc.hadoopConfiguration()), jpath
 
@@ -102,11 +101,10 @@ def process_batch(spark: SparkSession, raw: str, output: str, name: str, partiti
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--input", required=True, help="text/raw folder (local or s3://)")
-    parser.add_argument("--output", required=True, help="text/chunks folder (local or s3://)")
-    parser.add_argument("--cores", type=int, help="run locally on this many cores (default: all, or the cluster)")
+    parser.add_argument("--input", required=True, help="text/raw folder")
+    parser.add_argument("--output", required=True, help="text/chunks folder")
+    parser.add_argument("--cores", type=int, help="number of cores (default: all)")
     parser.add_argument("--manifest", help="manifest.csv of the download (default: next to --input)")
-    parser.add_argument("--max-batches", type=int, help="stop after this many batches (for timing runs)")
     parser.add_argument("--driver-memory", default="8g")
     args = parser.parse_args()
     raw, output = args.input.rstrip("/"), args.output.rstrip("/")
@@ -121,7 +119,7 @@ def main() -> None:
     manifest = args.manifest or raw.rsplit("/", 1)[0] + "/manifest.csv"
     full_text = spark.sparkContext.broadcast(full_text_filings(spark, manifest))
 
-    todo = pending_batches(spark, raw, output)[:args.max_batches]
+    todo = pending_batches(spark, raw, output)
     print(f"{len(todo)} batches to process, {spark.sparkContext.defaultParallelism} cores", flush=True)
     start = time.time()
     for name in todo:

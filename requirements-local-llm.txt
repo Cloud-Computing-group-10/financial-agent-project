@@ -1,2 +1,2 @@
-# Optional: run Qwen locally on Apple Silicon (--llm qwen).
-mlx-lm>=0.32; platform_system == "Darwin"
+# Optional: run Qwen locally on Apple Silicon (--llm qwen, --llm qwen-3b).
+mlx-lm==0.32.2; platform_system == "Darwin"

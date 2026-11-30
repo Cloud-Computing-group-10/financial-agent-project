@@ -79,22 +79,12 @@ def result_path(set_name: str, system: str, model: str, repeat: int = 1) -> Path
     return RESULTS / set_name / f"{system}__{model.replace('/', '_').replace(':', '_')}{suffix}.jsonl"  # portable names
 
 
-def sample_ids(set_name: str, n: int) -> set[str]:
-    """A fixed random sample of the set's questions (seed 0), the same for every system and model."""
-    import random
-    ids = sorted(q["id"] for q in questions(set_name))
-    return set(random.Random(0).sample(ids, n))
-
-
-def run(set_name: str, system: str, split: str | None, limit: int | None, sample: int | None = None,
-        repeat: int = 1) -> None:
+def run(set_name: str, system: str, split: str | None, limit: int | None, repeat: int = 1) -> None:
     from finqa import llm
     path = result_path(set_name, system, llm.model_name(), repeat)
     path.parent.mkdir(parents=True, exist_ok=True)
     done = {r["id"] for r in load(path)}
-    chosen = sample_ids(set_name, sample) if sample else None
-    todo = [q for q in questions(set_name) if q["id"] not in done and (not split or q["split"] == split)
-            and (chosen is None or q["id"] in chosen)][:limit]
+    todo = [q for q in questions(set_name) if q["id"] not in done and (not split or q["split"] == split)][:limit]
     print(f"{system} / {llm.model_name()} / {set_name}: {len(done)} done, {len(todo)} to run -> {path}")
     for q in todo:
         try:
@@ -270,17 +260,16 @@ def main() -> None:
     ap.add_argument("step", choices=["run", "grade", "summary", "agreement"])
     ap.add_argument("--set", default="v2", choices=["v2", "financebench"])
     ap.add_argument("--system", choices=["A", "A0", "A2", "C", "N"])
-    ap.add_argument("--llm", help="LLM preset (claude, hkust, qwen, ...)")
+    ap.add_argument("--llm", help="LLM preset: claude, qwen, qwen-3b, ollama-3b, ollama")
     ap.add_argument("--model", help="model id, e.g. claude-haiku-5-5")
     ap.add_argument("--split", choices=["test", "dev"])
     ap.add_argument("--limit", type=int)
-    ap.add_argument("--sample", type=int, help="only a fixed random sample of N questions (seed 0)")
     ap.add_argument("--repeat", type=int, default=1, help="run number; runs 2, 3, ... are saved next to run 1")
     args = ap.parse_args()
     if args.step == "run":
         from finqa import llm
         llm.configure(args.llm, args.model)
-        run(args.set, args.system, args.split, args.limit, args.sample, args.repeat)
+        run(args.set, args.system, args.split, args.limit, args.repeat)
     elif args.step == "grade":
         grade(args.set)
     elif args.step == "agreement":

@@ -2,22 +2,20 @@
 
 Default from the environment: FINQA_LLM (a preset name) and FINQA_MODEL (model override).
 Switch at runtime with configure(llm, model), the CLI/eval flags --llm/--model, or the API's
-"llm"/"model" fields. Presets: claude, chatgpt, hkust, qwen (= mlx Qwen2.5-7B), qwen-3b, qwen-14b, mlx, ollama, openai.
+"llm"/"model" fields.
 
-  claude   (default)  Anthropic API, model FINQA_MODEL (default claude-opus-5-5).
-                      Schema enforced server-side via structured outputs.
-  mlx                 Local model on Apple Silicon via mlx-lm, model FINQA_MODEL
-                      (default mlx-community/Qwen2.5-7B-Instruct-4bit).
-  chatgpt             OpenAI API (api.openai.com), key in OPENAI_API_KEY, model FINQA_MODEL or
-                      --model (default gpt-4.1). Uses the same "openai" backend as below.
-  hkust               HKUST GenAI gateway (Azure), key in HKUST_API_KEY, default model gpt-4o-mini.
-  openai              Any OpenAI-compatible chat server (Ollama, LM Studio, vLLM, llama.cpp),
-                      FINQA_OPENAI_URL (default http://localhost:11434/v1, i.e. Ollama),
-                      model FINQA_MODEL (e.g. qwen2.5:7b-instruct), optional FINQA_OPENAI_KEY.
+  preset      backend   model                                     runs on
+  ollama-3b   openai    qwen2.5:3b-instruct  (default, free)      the `ollama` service in docker-compose.yml
+  ollama      openai    qwen2.5:7b-instruct                       the `ollama` service
+  qwen        mlx       mlx-community/Qwen2.5-7B-Instruct-4bit    the Mac's GPU via mlx-lm
+  qwen-3b     mlx       mlx-community/Qwen2.5-3B-Instruct-4bit    the Mac's GPU via mlx-lm
+  claude      claude    claude-opus-5-5 (use --model claude-haiku-5-5)   Anthropic API, ANTHROPIC_API_KEY
 
-Local backends have no server-side schema enforcement, so the JSON schema is put in the prompt,
-the reply is validated with the same Pydantic model, and one repair attempt is made on failure.
-Whatever the backend, the workflow's own checks (allowed lists, citation ids) still apply.
+The "openai" backend is Ollama's OpenAI-compatible chat endpoint, FINQA_OPENAI_URL (default
+http://localhost:11434/v1). Claude enforces the JSON schema server-side (structured outputs). The local
+backends do not, so the schema is put in the prompt, the reply is validated with the same Pydantic
+model, and one repair attempt is made on failure. Whatever the backend, the workflow's own checks
+(allowed lists, citation ids) still apply.
 """
 from __future__ import annotations
 
@@ -34,55 +32,36 @@ from .config import LLM_EFFORT, LLM_MODEL
 
 # Shorthands accepted by configure() / --llm.  name -> (backend, default model)
 PRESETS = {
-    "claude": ("claude", LLM_MODEL),
-    "mlx": ("mlx", "mlx-community/Qwen2.5-7B-Instruct-4bit"),
-    "qwen": ("mlx", "mlx-community/Qwen2.5-7B-Instruct-4bit"),        # local, Apple Silicon
-    "qwen-3b": ("mlx", "mlx-community/Qwen2.5-3B-Instruct-4bit"),
-    "qwen-14b": ("mlx", "mlx-community/Qwen2.5-14B-Instruct-4bit"),
-    "openai": ("openai", "qwen2.5:7b-instruct"),                     # e.g. Ollama
-    "ollama": ("openai", "qwen2.5:7b-instruct"),
     "ollama-3b": ("openai", "qwen2.5:3b-instruct"),
-    "chatgpt": ("openai", "gpt-4.1"),                                # OpenAI API
-    "hkust": ("openai", "gpt-4o-mini"),                              # HKUST GenAI gateway (free for students)
+    "ollama": ("openai", "qwen2.5:7b-instruct"),
+    "qwen": ("mlx", "mlx-community/Qwen2.5-7B-Instruct-4bit"),
+    "qwen-3b": ("mlx", "mlx-community/Qwen2.5-3B-Instruct-4bit"),
+    "claude": ("claude", LLM_MODEL),
 }
+DEFAULT_PRESET = "ollama-3b"  # free and open source; override with FINQA_LLM
 
-# Endpoint settings for presets on the OpenAI-compatible backend.
-#   url: base URL, key_env: env var holding the API key, context: max input tokens, max_out: output cap
-_LOCAL_SERVER = {"url": os.environ.get("FINQA_OPENAI_URL", "http://localhost:11434/v1"),
-                 "key_env": "FINQA_OPENAI_KEY", "context": int(os.environ.get("FINQA_LOCAL_CONTEXT", "32768")),
-                 "max_out": 2048}
-ENDPOINTS = {
-    "openai": _LOCAL_SERVER,
-    "ollama": _LOCAL_SERVER,
-    "chatgpt": {"url": os.environ.get("FINQA_CHATGPT_URL", "https://api.openai.com/v1"), "key_env": "OPENAI_API_KEY",
-                "context": int(os.environ.get("FINQA_CHATGPT_CONTEXT", "1000000")), "max_out": 16000},
-    # HKUST's Azure API gateway speaks the OpenAI protocol. gpt-4o-mini has a 128k context.
-    "hkust": {"url": "https://hkust.azure-api.net/hkust-genai/v1", "key_env": "HKUST_API_KEY",
-              "context": 128000, "max_out": 16000},
-}
+OPENAI_URL = os.environ.get("FINQA_OPENAI_URL", "http://localhost:11434/v1").rstrip("/")
+# Max input tokens of the local models (= OLLAMA_CONTEXT_LENGTH in docker-compose.yml). A longer
+# prompt is refused, never truncated.
+LOCAL_CONTEXT = int(os.environ.get("FINQA_LOCAL_CONTEXT", "32768"))
+MAX_OUT = 2048  # output cap of the local models
 
-BACKEND = "claude"
-MODEL = LLM_MODEL
-OPENAI_URL = _LOCAL_SERVER["url"].rstrip("/")
-OPENAI_KEY_ENV = _LOCAL_SERVER["key_env"]
-LOCAL_CONTEXT = _LOCAL_SERVER["context"]   # used to refuse a too-long prompt, never to truncate it
-MAX_OUT = _LOCAL_SERVER["max_out"]
+PRESET = DEFAULT_PRESET
+BACKEND, MODEL = PRESETS[DEFAULT_PRESET]
 
 
 def configure(llm: str | None = None, model: str | None = None) -> None:
     """Pick the backend (a PRESETS name) and optionally override its model.
     Defaults come from FINQA_LLM / FINQA_MODEL; call again at any time to switch."""
-    global BACKEND, MODEL, OPENAI_URL, OPENAI_KEY_ENV, LOCAL_CONTEXT, MAX_OUT
-    name = (llm or os.environ.get("FINQA_LLM", "claude")).lower()
+    global PRESET, BACKEND, MODEL
+    name = (llm or os.environ.get("FINQA_LLM") or DEFAULT_PRESET).lower()
     if name not in PRESETS:
         raise ValueError(f"unknown llm '{name}', choose from {sorted(PRESETS)}")
+    PRESET = name
     BACKEND, default = PRESETS[name]
     # FINQA_MODEL only applies when the backend also comes from the environment, so that
     # e.g. `--llm qwen` is not combined with a Claude model id left in the shell.
     MODEL = model or (os.environ.get("FINQA_MODEL") if llm is None else None) or default
-    ep = ENDPOINTS.get(name, _LOCAL_SERVER)
-    OPENAI_URL, OPENAI_KEY_ENV = ep["url"].rstrip("/"), ep["key_env"]
-    LOCAL_CONTEXT, MAX_OUT = ep["context"], ep["max_out"]
     _mlx_model.cache_clear() if "_mlx_model" in globals() else None
 
 
@@ -120,12 +99,10 @@ def available() -> bool:
         except ImportError:
             return False
     if BACKEND == "openai":
-        if OPENAI_KEY_ENV != _LOCAL_SERVER["key_env"]:  # hosted API (OpenAI, HKUST): a key is required
-            return bool(os.environ.get(OPENAI_KEY_ENV))
-        try:  # local server: is it running?
+        try:  # is Ollama running, and has it got the model?
             import requests
-            requests.get(f"{OPENAI_URL}/models", timeout=2, headers=_openai_headers())
-            return True
+            r = requests.get(f"{OPENAI_URL}/models", timeout=2)
+            return MODEL in {m["id"] for m in r.json().get("data", [])}
         except Exception:
             return False
     raise ValueError(f"unknown FINQA_LLM backend: {BACKEND}")
@@ -274,37 +251,13 @@ def _mlx_generate(messages, max_tokens):
     return out, tin, len(tok.encode(out))
 
 
-def _openai_headers() -> dict:
-    key = os.environ.get(OPENAI_KEY_ENV)
-    if not key:
-        return {}
-    # OpenAI reads the Bearer token; HKUST's Azure gateway reads the "api-key" header.
-    return {"Authorization": f"Bearer {key}", "api-key": key}
-
-
 def _openai_generate(messages, max_tokens, json_mode):
-    """POST /chat/completions. Works for the OpenAI API (ChatGPT models) and local servers.
-
-    Servers and models differ in which parameters they accept (e.g. OpenAI reasoning models want
-    max_completion_tokens and no temperature; some local servers have no JSON mode), so on a 400
-    that names a parameter, that parameter is adjusted and the request is retried."""
+    """POST /chat/completions on Ollama's OpenAI-compatible endpoint."""
     import requests
     body = {"model": MODEL, "messages": messages, "max_tokens": min(max_tokens, MAX_OUT), "temperature": 0}
     if json_mode:
         body["response_format"] = {"type": "json_object"}
-    for _ in range(4):
-        r = requests.post(f"{OPENAI_URL}/chat/completions", json=body, headers=_openai_headers(), timeout=600)
-        if r.status_code != 400:
-            break
-        err = r.text.lower()
-        if "max_tokens" in err and "max_tokens" in body:
-            body["max_completion_tokens"] = body.pop("max_tokens")
-        elif "temperature" in err and "temperature" in body:
-            body.pop("temperature")
-        elif "response_format" in body:
-            body.pop("response_format")
-        else:
-            break
+    r = requests.post(f"{OPENAI_URL}/chat/completions", json=body, timeout=600)
     r.raise_for_status()
     d = r.json()
     u = d.get("usage") or {}

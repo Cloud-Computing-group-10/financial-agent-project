@@ -5,7 +5,9 @@ from streamlit.testing.v1 import AppTest
 
 APP = str(Path(__file__).resolve().parent.parent / "frontend" / "app.py")
 
-HEALTH = {"ok": True, "llm": "claude:claude-opus-5-5", "llm_available": True, "presets": ["claude", "hkust"]}
+HEALTH = {"ok": True, "llm": "openai:qwen2.5:3b-instruct", "preset": "ollama-3b", "llm_available": True,
+          "models": [{"label": "Claude Haiku 5.5", "llm": "claude", "model": "claude-haiku-5-5"},
+                     {"label": "Qwen2.5-3B", "llm": "ollama-3b", "model": None}]}
 ANSWER = {
     "question": "What was ACME's revenue in Q2 2023?", "status": "answered",
     "answer": "Acme's net sales for Q2 2023 was $120 [F1].", "assumptions": [], "flags": [],
@@ -34,6 +36,7 @@ def test_page_shows_answer_figures_and_metrics(monkeypatch):
 
     at = AppTest.from_file(APP).run()
     assert "API connected" in at.sidebar.markdown[0].value
+    assert at.sidebar.selectbox[0].value["llm"] == "ollama-3b"  # starts on the server's (free) default
     at.text_input(key="question").set_value(ANSWER["question"]).run()
     next(b for b in at.button if b.label == "Ask").click().run()
 

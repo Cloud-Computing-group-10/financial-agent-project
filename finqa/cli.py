@@ -1,5 +1,5 @@
 """CLI:  python -m finqa.cli "Why did 3M's sales drop in Q2 2023?" [--method bm25] [--json]
-                          [--llm claude|hkust|qwen|...] [--model MODEL_ID] [--no-writer]"""
+                          [--llm ollama-3b|ollama|qwen|qwen-3b|claude] [--model MODEL_ID] [--no-writer]"""
 from __future__ import annotations
 
 import argparse
@@ -17,8 +17,8 @@ def main():
     ap.add_argument("--method", default="hybrid", choices=["semantic", "bm25", "hybrid"])
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--no-writer", action="store_true", help="template answer instead of the LLM-written one")
-    ap.add_argument("--llm", help="LLM preset: claude (default), hkust, chatgpt, qwen, qwen-3b, qwen-14b, ollama, ollama-3b, openai")
-    ap.add_argument("--model", help="override the preset's model id (e.g. claude-sonnet-5-5, qwen2.5:14b-instruct)")
+    ap.add_argument("--llm", help="LLM preset: ollama-3b (default, free), ollama, qwen, qwen-3b, claude")
+    ap.add_argument("--model", help="override the preset's model id (e.g. claude-haiku-5-5)")
     a = ap.parse_args()
     from . import llm
     llm.configure(a.llm, a.model)

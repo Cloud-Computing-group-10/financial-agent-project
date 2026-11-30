@@ -23,18 +23,37 @@ app = FastAPI(title="10-Q cited QA", version="0.1.0")
 class AskRequest(BaseModel):
     question: str
     method: Literal["semantic", "bm25", "hybrid"] = "hybrid"
-    llm: str | None = None    # preset: claude | hkust | chatgpt | qwen | qwen-14b | mlx | ollama | openai
+    llm: str | None = None    # preset: ollama-3b (default) | ollama | qwen | qwen-3b | claude
     model: str | None = None  # override the preset's model id
     writer: bool | None = None  # LLM writes the final answer (default: on, FINQA_WRITER)
 
 
-@app.get("/health")
-def health():
-    return {"ok": True, "llm": llm.model_name(), "llm_available": llm.available(),
-            "presets": sorted(llm.PRESETS)}
-
+# The models the web page offers: (label, preset, model id). Only those that work right now are
+# shown: the Qwen models once Ollama has them, Claude once ANTHROPIC_API_KEY is set.
+CHOICES = [
+    ("Qwen2.5-3B (free, runs locally)", "ollama-3b", None),
+    ("Qwen2.5-7B (free, runs locally, slower)", "ollama", None),
+    ("Claude Haiku 5.5 (Anthropic API, paid)", "claude", "claude-haiku-5-5"),
+]
 
 _lock = threading.Lock()  # the backend choice is process-global; serialize switching requests
+
+
+def _available(preset: str, model: str | None) -> bool:
+    with _lock:
+        try:
+            llm.configure(preset, model)
+            return llm.available()
+        finally:
+            llm.configure()  # back to the server default
+
+
+@app.get("/health")
+def health():
+    models = [{"label": label, "llm": preset, "model": model} for label, preset, model in CHOICES
+              if _available(preset, model)]
+    return {"ok": True, "llm": llm.model_name(), "preset": llm.PRESET, "llm_available": llm.available(),
+            "models": models, "presets": sorted(llm.PRESETS)}
 
 
 @app.post("/ask")

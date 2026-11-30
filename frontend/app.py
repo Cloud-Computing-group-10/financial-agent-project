@@ -14,10 +14,8 @@ import streamlit as st
 API_URL = os.environ.get("FINQA_API_URL", "http://localhost:8080").rstrip("/")
 
 EXAMPLES = [
-    "What was 3M's revenue in Q2 2023?",
     "How much did Caterpillar's operating profit change year over year in Q2 2023?",
-    "Why did 3M's sales drop in Q2 2023?",
-    "What was Coca-Cola's net income in Q4 2023?",
+    "Why did Caterpillar's sales increase in Q2 2023?",
 ]
 
 # status -> (label, colour of the small dot in front of it)
@@ -55,8 +53,8 @@ def get_health() -> dict | None:
         return None
 
 
-def ask(question: str, llm: str, model: str, method: str) -> dict:
-    body = {"question": question, "method": method, "llm": llm, "model": model or None}
+def ask(question: str, choice: dict, method: str) -> dict:
+    body = {"question": question, "method": method, "llm": choice["llm"], "model": choice["model"]}
     r = requests.post(f"{API_URL}/ask", json=body, timeout=300)
     r.raise_for_status()
     return r.json()
@@ -114,14 +112,17 @@ def main() -> None:
     health = get_health()
     with st.sidebar:
         st.subheader("Settings")
+        models = []
         if health is None:
             st.error(f"API not reachable at {API_URL}")
-            presets = ["claude"]
         else:
             st.markdown('<div class="connected">● API connected</div>', unsafe_allow_html=True)
-            presets = health["presets"]
-        llm = st.selectbox("LLM", presets, index=presets.index("claude") if "claude" in presets else 0)
-        model = st.text_input("Model id (optional)", placeholder="preset default")
+            models = health.get("models", [])
+            if not models:
+                st.warning("No model is ready yet. The first start downloads Qwen (a few minutes).")
+        # start on the server's default (free Qwen2.5-3B unless FINQA_LLM says otherwise)
+        default = next((i for i, m in enumerate(models) if m["llm"] == health.get("preset")), 0)
+        choice = st.selectbox("Model", models, index=default, format_func=lambda m: m["label"])
         method = st.radio("Search method (for 'why' questions)", ["hybrid", "semantic", "bm25"])
 
         st.subheader("Examples")
@@ -130,11 +131,11 @@ def main() -> None:
                 st.session_state.question = example
 
     question = st.text_input("Your question", key="question", label_visibility="collapsed",
-                             placeholder="Ask about a company's 10-Q, e.g. Why did 3M's sales drop in Q2 2023?")
-    if st.button("Ask", type="primary", disabled=not question or health is None):
+                             placeholder="Ask about a company's 10-Q, e.g. Why did Caterpillar's sales increase in Q2 2023?")
+    if st.button("Ask", type="primary", disabled=not question or choice is None):
         with st.spinner("Reading the filings..."):
             try:
-                st.session_state.result = ask(question, llm, model, method)
+                st.session_state.result = ask(question, choice, method)
             except requests.RequestException as e:
                 st.error(f"Request failed: {e}")
                 st.session_state.result = None

@@ -1,72 +1,65 @@
 # Reproducing the system and every experiment
 
-This file lists every command needed to rebuild the system from nothing and rerun every reported
-experiment, in order. It also says where each command runs, how long it takes, what it costs, and
-which numbers you should get. The *why* behind the design is in `README.md` and
-`docs/DESIGN_PLAN.md`; the AWS console steps are in more detail in `docs/CLOUD.md`.
+Every command to rebuild the system and rerun every reported experiment, in order, with where it
+runs, how long it takes, what it costs and which numbers to expect. The design is explained in
+`README.md` and `docs/DESIGN_PLAN.md`; the AWS console steps in more detail in `docs/CLOUD.md`.
 
-Three places run commands. Each step says which one:
+Each step says where it runs:
 
-| Label | Machine | What runs there |
+| Label | Where | What runs there |
 |---|---|---|
-| **[laptop]** | your computer (we used an Apple Silicon Mac) | FinanceBench PDF loading, Qwen via mlx, grading, summary |
-| **[ec2]** | the EC2 instance, in `~/financial-agent-project` | the bulk pipeline, Postgres, Ollama, load test, scaling |
+| **[laptop]** | your computer (we used an Apple Silicon Mac) | quick check, FinanceBench PDFs, Qwen via mlx, Claude runs, grading, summary |
+| **[ec2]** | the EC2 instance, in `~/financial-agent-project` | bulk pipeline, full database, Ollama run, load test, scaling, update |
 | **[aws]** | the AWS web console | launching, stopping and resizing the instance |
 
-You only need the laptop for the quick check (step 1). The full database (9,695 companies) needs the
-EC2 instance.
+The quick check (step 1) needs only the laptop. Everything else needs the full database on EC2.
+
+To get only the tables from our committed result files, skip to step 9: it costs nothing.
 
 
 ## Overview: time and cost
 
-| Step | Where | Wall-clock time | Cost |
+| Step | Where | Time | Cost |
 |---|---|---|---|
-| 1. Quick check (5 companies) | laptop | 15 min | ~$0.01 API |
+| 1. Quick check (5 companies) | laptop | 20 min | free |
 | 2. Launch and prepare the instance | aws, ec2 | 30 min | – |
-| 3. Bulk database (every SEC filer since 2019) | ec2 | ~9 h (unattended) | ~$13 EC2 |
+| 3. Bulk database (every SEC filer since 2019) | ec2 | ~9 h, unattended | ~$13 EC2 |
 | 4. FinanceBench filings | laptop → ec2 database | ~40 min | – |
-| 5. Answer key | ec2 | ~5 min | – |
-| 6. E1 accuracy runs | laptop (+ ec2 for Ollama) | ~6 h in all, mostly Qwen | < $1 API |
-| 7. Grading and grader check | laptop | ~15 min | < $0.20 API |
-| 8. E2 retrieval, E3 latency, E4 load, E5 scaling | ec2 / laptop | ~1 h | ~$2 EC2 |
+| 5. Answer key (optional) | ec2 | ~5 min | – |
+| 6. E1 accuracy runs | laptop (+ ec2 for Ollama) | ~12 h in all, mostly Qwen | ~$5.50 API |
+| 7. Grading and grader check | laptop | ~15 min | < $0.50 API |
+| 8. E2-E6 retrieval, latency, load, scaling, update | ec2 / laptop | ~1 h | ~$2 EC2 |
 | 9. Summary tables | laptop | seconds | – |
 
-What we spent in total: about $19 of EC2 (c7i.8xlarge plus disk) and under $1 of Anthropic API.
+We spent about $19 on EC2 (c7i.8xlarge plus disk) and about $6 on the Anthropic API. Of that, $3.40
+was the Opus closed-book check and $1.90 was all the Haiku runs.
 
 
 ## 0. Prerequisites
 
-Accounts:
-- **AWS**: a normal account (we used one with $100 credit, not Learner Lab). It must be on the
-  *Paid plan* and have a vCPU quota of at least 32 for "Running On-Demand Standard instances"
-  (`docs/CLOUD.md` section 0).
-- **Anthropic API key** for Claude Haiku 5.5 (the model under test and the grader). About $1 of
-  credit is enough for every run.
-- An email address for SEC's `User-Agent` header (SEC requires a contact on automated downloads).
-
-On the laptop:
-- Docker (Docker Desktop on macOS), Python 3.12, git.
-- For local Qwen: an Apple Silicon Mac with at least 16 GB of memory.
-
-The versions we used are listed at the end of this file.
+- **AWS account** on the *Paid plan*, with a vCPU quota of at least 32 for "Running On-Demand Standard
+  instances" (`docs/CLOUD.md` section 0).
+- **Anthropic API key**, needed only for the Claude runs and the grader (steps 6-7). The app and the
+  quick check run on free Qwen2.5-3B in the `ollama` container.
+- **An email address** for SEC's `User-Agent` header. SEC requires a contact for automated downloads.
+- **On the laptop:** Docker (give Docker Desktop at least 8 GB of memory) and Python 3.12. For Qwen via
+  mlx you also need an Apple Silicon Mac with at least 16 GB of memory.
 
 
-## 1. Quick check on a laptop (5 companies, no cloud)
+## 1. Quick check on the laptop (5 companies, no cloud)
 
-This builds a small database (3M, Coca-Cola, J&J, Caterpillar, Honeywell; 2022-2023 10-Qs) and
-answers a question. It is the fastest way to check that the code works.
+This builds a small database (3M, Coca-Cola, J&J, Caterpillar, Honeywell; their 2022-2023 10-Qs) and
+answers questions with free Qwen.
 
-**[laptop]** Open a terminal in the project folder (the unzipped submission) and create the settings
-file:
+**[laptop]** In the project folder, create `.env` and set `SEC_USER_AGENT` (your name and email). Set
+`ANTHROPIC_API_KEY` too if you will use Claude. `.env` is ignored by git.
 
 ```bash
 cp .env.example .env
 ```
 
-Open `.env` and fill in `ANTHROPIC_API_KEY` and `SEC_USER_AGENT` (your name and email). `.env` is
-ignored by git; never commit it.
-
-**[laptop]** Start Postgres, the API and the frontend, then build the pilot database (it downloads about 70 MB from SEC):
+**[laptop]** Start Postgres, Ollama, the API and the frontend. Then build the pilot database, which
+downloads about 70 MB from SEC:
 
 ```bash
 docker compose up -d --build
@@ -76,55 +69,59 @@ docker compose up -d --build
 docker compose run --rm api python -m finqa.ingest
 ```
 
-Open http://localhost:8501 and ask "What was 3M's revenue in Q2 2023?". The answer should be
-$8,325 million, citing the Q2 2023 10-Q. (API docs: http://localhost:8080/docs.)
-
-**[laptop]** For development and for the experiments, also install the Python environment:
+The first start also downloads Qwen2.5-3B and Qwen2.5-7B into Ollama (about 7 GB). Wait until this
+log ends with `success`:
 
 ```bash
-python3.12 -m venv .venv
+docker compose logs -f ollama-pull
 ```
+
+Open http://localhost:8501 and click the first example, "How much did Caterpillar's operating profit
+change year over year in Q2 2023?". Expected answer: an increase of $1.708 billion (from $1.944
+billion to $3.652 billion), citing the Q2 2023 10-Q. Each answer takes 10-60 s on the CPU. The
+sidebar lists the models that are ready: Qwen2.5-3B (the default), Qwen2.5-7B, and Claude Haiku 5.5
+if the key is set. API docs: http://localhost:8080/docs.
+
+**[laptop]** Python environment for the tests and experiments. The second requirements file is mlx-lm,
+for Qwen on the Mac's GPU:
 
 ```bash
-.venv/bin/pip install -r requirements.txt
+python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt -r requirements-local-llm.txt
 ```
 
-```bash
-.venv/bin/pip install -r requirements-local-llm.txt
-```
-
-The last one is only for local Qwen on a Mac (mlx-lm).
-
-**[laptop]** Run the tests (35 tests; the database tests use a separate `finqa_test` database and are skipped without Postgres):
+**[laptop]** Run the tests. There are 39; the database tests use a separate `finqa_test` database and are
+skipped if Postgres is not running:
 
 ```bash
 .venv/bin/python -m pytest
 ```
 
-**[laptop]** Ask from the command line, with Claude or with local Qwen:
+**[laptop]** Ask from the command line. Without `--llm` it uses Qwen2.5-3B in the Ollama container. The
+first `qwen-3b` call downloads the mlx model (about 2 GB):
 
 ```bash
 .venv/bin/python -m finqa.cli "Why did Caterpillar's sales increase in Q2 2023?"
 ```
 
 ```bash
-.venv/bin/python -m finqa.cli "What was 3M's revenue in Q2 2023?" --llm qwen-3b
+.venv/bin/python -m finqa.cli "What was Caterpillar's revenue in Q2 2023?" --llm qwen-3b
 ```
 
-The first Qwen call downloads the model from Hugging Face (about 2 GB for 3B, 4.5 GB for 7B).
+```bash
+.venv/bin/python -m finqa.cli "What was Caterpillar's revenue in Q2 2023?" --llm claude --model claude-haiku-5-5
+```
 
 
 ## 2. Launch and prepare the EC2 instance
 
-**[aws]** EC2 → Launch instance (details and screenshots of the options in `docs/CLOUD.md` section 2):
-- Region `us-east-1`, name `finqa`, image **Ubuntu 26.04 LTS** (x86_64)
-- Type **c7i.8xlarge** (32 vCPU, 64 GB, ~$1.43/h)
+**[aws]** EC2 → Launch instance (`docs/CLOUD.md` section 2):
+- Region `us-east-1`, image **Ubuntu 26.04 LTS** (x86_64), type **c7i.8xlarge** (32 vCPU, 64 GB, ~$1.43/h)
 - Key pair `finqa` (RSA, .pem), saved as `~/.ssh/finqa.pem`
 - Security group: SSH (22) and TCP 8501 from **My IP** only
 - Storage: **250 GB gp3**
-- Optional: IAM instance profile `finqa-ec2` with S3 access, for the S3 copy in step 3
+- Optional: IAM instance profile with S3 access, for the S3 copy in step 3
 
-**[laptop]** Protect the key, then copy the project folder to the instance (run this in the project folder). Replace `<host>` with the instance's public DNS name:
+**[laptop]** Copy the project to the instance and log in. `<host>` is the instance's public DNS name:
 
 ```bash
 chmod 400 ~/.ssh/finqa.pem
@@ -138,13 +135,14 @@ rsync -av --exclude .venv --exclude .git --exclude data/bulk --exclude data/fina
 ssh -i ~/.ssh/finqa.pem ubuntu@<host>
 ```
 
-**[ec2]** Install Docker, Compose and the AWS CLI, then log out and in again (so your user may run `docker`):
+**[ec2]** Install Docker, Compose and the AWS CLI, then log out so that your user may run `docker`:
 
 ```bash
 cd financial-agent-project && bash cloud/ec2_setup.sh && exit
 ```
 
-**[ec2]** Create `.env` with at least `SEC_USER_AGENT` (the API key is not needed on the instance; all Claude calls ran from the laptop), then build the image (about 5 minutes, 2.5 GB):
+**[ec2]** Log in again. Create `.env` with `SEC_USER_AGENT` (no API key is needed on the instance),
+then build the image (about 5 minutes):
 
 ```bash
 cd financial-agent-project && cp .env.example .env && nano .env
@@ -155,50 +153,54 @@ docker compose build
 ```
 
 
-## 3. Build the database for every SEC filer (~9 hours)
+## 3. Database of every SEC filer (~9 hours)
 
-**[ec2]** Download SEC's bulk files (companyfacts.zip, submissions.zip, ticker list; about 3 GB, a few minutes):
+**[ec2]** Download SEC's bulk files (about 3 GB, a few minutes):
 
 ```bash
 bash cloud/fetch_bulk.sh
 ```
 
-**[ec2]** Run the whole pipeline in the background. It survives logging out, and if it stops, running it again skips finished work:
+**[ec2]** Run the whole pipeline in the background. It keeps running after you log out. If it stops,
+start it again and it skips the work already done:
 
 ```bash
 nohup bash cloud/run_pipeline.sh > data/bulk/pipeline.log 2>&1 &
 ```
 
-**[ec2]** Follow it:
-
 ```bash
 tail -f data/bulk/pipeline.log data/bulk/download.log
 ```
 
-What the script does (`cloud/run_pipeline.sh`), with our timings on c7i.8xlarge:
+What `cloud/run_pipeline.sh` does, with our timings:
 
-| Step | Command inside the script | Time |
+| Step | Command | Time |
 |---|---|---|
 | 1. Spark facts job: XBRL JSON → Parquet | `spark/facts_job.py` | 40 s |
 | 2. Load figures into Postgres | `python -m finqa.load_bulk facts` | ~1 min |
-| 3. List every 10-Q since 2019 | `python -m finqa.filings manifest` | ~2 min |
-| 4. Download the 10-Qs (8 requests/s, SEC's limit is 10) | `python -m finqa.filings download` | ~5 h |
+| 3. List every 10-Q since 2019 | `python -m finqa.filings manifest` | 20 s |
+| 4. Download the 10-Qs (8 requests/s; SEC allows 10) | `python -m finqa.filings download` | ~5 h |
 | 5. Spark text job: MD&A → passages + embeddings, per finished batch | `spark/text_job.py` | ~8 h, alongside 4 |
 | 6. Load passages into Postgres | `python -m finqa.load_bulk text` | minutes per batch |
 
-Options: `CORES=8` (fewer Spark cores), `FIRST_YEAR=2021` (fewer years, less download).
+Options: `CORES=8` uses fewer Spark cores. `FIRST_YEAR=2021` covers fewer years, so there is less to
+download.
 
-**[ec2]** Check the result when the log says `done`:
+**[ec2]** When the log says `done`, check the counts:
 
 ```bash
 docker compose exec db psql -U finqa -c "SELECT (SELECT count(*) FROM companies) companies, (SELECT count(*) FROM documents) documents, (SELECT count(*) FROM figures) figures, (SELECT count(*) FROM chunks) chunks, (SELECT count(*) FROM documents WHERE has_text) with_text"
 ```
 
-Expected (data as of 23 November 2026): 9,695 companies, 140,436 documents, 3,022,763 figures,
-about 4.5 million chunks, 101,734 filings with text. SEC adds filings every day, so a later run
-gives somewhat larger numbers.
+Expected counts with SEC data as of 23 November 2026 (a later run finds more filings):
 
-**[ec2]** Optional: copy the data lake to S3 (needs the instance role):
+| | companies | documents | figures | chunks | with_text |
+|---|---|---|---|---|---|
+| after step 3 | 9,695 | 140,436 | 3,022,763 | 4,507,537 | 101,650 |
+| + step 4 (FinanceBench), as in the report's table | 9,695 | 140,520 | 3,022,763 | 4,550,888 | 101,734 |
+| + our E6 update run | 9,698 | 140,612 | 3,025,507 | 4,552,838 | 101,787 |
+
+**[ec2]** Optional: copy the data lake to S3 (needs the instance profile):
 
 ```bash
 bash cloud/backup_to_s3.sh <your-bucket>
@@ -207,39 +209,32 @@ bash cloud/backup_to_s3.sh <your-bucket>
 
 ## 4. FinanceBench filings (~40 minutes)
 
-The 84 FinanceBench PDFs are parsed and embedded on the laptop (faster per core) and written into
-the instance's database through an SSH tunnel. The question files are already in
-`data/financebench/` (from github.com/patronus-ai/financebench, CC-BY-NC 4.0).
+The 84 FinanceBench PDFs are parsed and embedded on the laptop (faster per core) and written into the
+EC2 database through an SSH tunnel. The question files are already in `data/financebench/` (from
+github.com/patronus-ai/financebench, CC-BY-NC 4.0).
 
-**[laptop]** Open the tunnel (local port 5433 → Postgres on the instance; port 5432 is never open to the internet):
+**[laptop]** Open the tunnel: local port 5433 → Postgres on the instance. Port 5432 is never open to the
+internet. Then point this terminal at the cloud database. Every later laptop command needs both:
 
 ```bash
 ssh -i ~/.ssh/finqa.pem -f -N -L 5433:localhost:5432 ubuntu@<host>
 ```
 
-**[laptop]** Point every later laptop command at the cloud database, for this terminal:
-
 ```bash
 export DATABASE_URL=postgresql://finqa:finqa@localhost:5433/finqa
 ```
 
-**[laptop]** Download the PDFs (about 160 MB), then load them (documents + 43,351 page passages):
+**[laptop]** Download the PDFs (about 160 MB), then load them (84 documents, 43,351 passages). Both skip
+what is already done:
 
 ```bash
-.venv/bin/python -m finqa.pdf_docs --download
+.venv/bin/python -m finqa.pdf_docs --download && .venv/bin/python -m finqa.pdf_docs
 ```
 
-```bash
-.venv/bin/python -m finqa.pdf_docs
-```
 
-Both commands skip what is already done.
+## 5. Answer key (optional, ~5 minutes)
 
-
-## 5. Answer key of our question set (~5 minutes)
-
-`eval/answer_key_v2.jsonl` is committed, so you can skip this step. To rebuild and re-verify it
-against the filings:
+`eval/answer_key_v2.jsonl` is committed. To rebuild it and check it against the filings:
 
 **[ec2]**
 
@@ -247,175 +242,127 @@ against the filings:
 docker compose run --rm -T api python eval/build_answer_key.py
 ```
 
-It must report 60/60 verified. Two answers depend on the date: M01 and M02 ask about "the latest
-quarter", which was Q3 2026 when we ran it. On a later date they move to a newer quarter.
+It must report 60/60 verified. M01 and M02 ask about "the latest quarter", which was Q3 2026 when we
+built the key. On a later date they move to a newer quarter.
 
 
 ## 6. E1: accuracy of every system and model
 
-All runs append one line per answer to `eval/results/<set>/<system>__<model>.jsonl`. A stopped run
-continues where it stopped, without paying twice. The commands below run on the laptop against the
-cloud database (tunnel from step 4 open, `DATABASE_URL` exported).
+Each run appends one line per answer to `eval/results/<set>/<system>__<model>.jsonl`. A run that
+stops picks up where it left off, without paying twice. Run these on the laptop, with the tunnel
+from step 4 open and `DATABASE_URL` exported.
 
-Systems: **A** our workflow, **A0** the workflow with template answers (no writer LLM), **C** simple
-RAG over the same filing, **N** closed book (only the question, no retrieval). Models: `--llm claude --model claude-haiku-5-5`, `--llm qwen` (Qwen2.5-7B
-via mlx), `--llm qwen-3b` (Qwen2.5-3B via mlx).
+Systems:
+- **A**: our workflow.
+- **A0**: A with template answers (no writer LLM).
+- **A2**: workflow version 2, where document QA also gets the filing's three financial statements.
+- **C**: simple RAG over the correct filing.
+- **N**: closed book, only the question.
 
-**[laptop]** Our question set, test split (50 questions), all 9 combinations:
+Models:
+- `--llm claude --model claude-haiku-5-5`
+- `--llm qwen`: Qwen2.5-7B via mlx
+- `--llm qwen-3b`: Qwen2.5-3B via mlx
+
+Haiku samples its answers, so every Haiku combination runs three times; `--repeat 2` and `--repeat 3`
+write files ending in `__r2` and `__r3`. Qwen decodes greedily, so it runs once.
+
+**[laptop]** Our question set, test split (50 questions):
 
 ```bash
-for s in A A0 C; do .venv/bin/python eval/run_experiments.py run --set v2 --split test --system $s --llm claude --model claude-haiku-5-5; done
+for r in 1 2 3; do for s in A A0 A2 C N; do .venv/bin/python eval/run_experiments.py run --set v2 --split test --system $s --llm claude --model claude-haiku-5-5 --repeat $r; done; done
 ```
 
 ```bash
-for m in qwen qwen-3b; do for s in A A0 C; do .venv/bin/python eval/run_experiments.py run --set v2 --split test --system $s --llm $m; done; done
+for m in qwen qwen-3b; do for s in A A0 C N; do .venv/bin/python eval/run_experiments.py run --set v2 --split test --system $s --llm $m; done; done
 ```
 
-**[laptop]** FinanceBench with Haiku, all 150 questions:
+**[laptop]** FinanceBench (150 questions; Qwen takes about 1 hour per combination):
 
 ```bash
-for s in A C; do .venv/bin/python eval/run_experiments.py run --set financebench --system $s --llm claude --model claude-haiku-5-5; done
-```
-
-**[laptop]** FinanceBench with Qwen, all 150 questions (about 1 hour per combination; the first
-preliminary runs used `--sample 50`, a fixed random sample, and a run without it adds the other 100):
-
-```bash
-for m in qwen qwen-3b; do for s in N A C; do .venv/bin/python eval/run_experiments.py run --set financebench --system $s --llm $m; done; done
-```
-
-**[laptop]** Version 2 of the workflow (A2: document QA also gets the filing's three financial
-statements), with Haiku, on both sets:
-
-```bash
-.venv/bin/python eval/run_experiments.py run --set financebench --system A2 --llm claude --model claude-haiku-5-5
+for r in 1 2 3; do for s in A A2 C N; do .venv/bin/python eval/run_experiments.py run --set financebench --system $s --llm claude --model claude-haiku-5-5 --repeat $r; done; done
 ```
 
 ```bash
-.venv/bin/python eval/run_experiments.py run --set v2 --split test --system A2 --llm claude --model claude-haiku-5-5
+for m in qwen qwen-3b; do for s in A C N; do .venv/bin/python eval/run_experiments.py run --set financebench --system $s --llm $m; done; done
 ```
 
-**[laptop]** Repeated Haiku runs for the error bars. Haiku samples its answers, so every Haiku
-combination runs three times; `--repeat 2` and `--repeat 3` write files ending in `__r2` and `__r3`
-next to run 1. Qwen decodes greedily and gives the same answers every time, so it runs once.
+**[laptop]** Is the test data in a large model's training data? Run closed book with Opus 5.5 (about
+$3.40 for both sets):
 
 ```bash
-for r in 2 3; do for s in A A0 A2 C N; do .venv/bin/python eval/run_experiments.py run --set v2 --split test --system $s --llm claude --model claude-haiku-5-5 --repeat $r; done; done
+for set in v2 financebench; do .venv/bin/python eval/run_experiments.py run --set $set --split test --system N --llm claude --model claude-opus-5-5; done
 ```
 
-```bash
-for r in 2 3; do for s in A A2 C N; do .venv/bin/python eval/run_experiments.py run --set financebench --system $s --llm claude --model claude-haiku-5-5 --repeat $r; done; done
-```
+(All 150 FinanceBench questions are in the test split, so `--split test` changes nothing there.)
 
-(Run 1 of A2 is the command above without `--repeat`.)
-
-**[laptop]** Is FinanceBench in a large model's training data? Closed book with Opus 5.5 (about $5):
+**[ec2]** Qwen2.5-3B on the instance's CPU via Ollama (system A, our test set). This run also gives the
+E3 step timings. The first command waits until the models are pulled:
 
 ```bash
-.venv/bin/python eval/run_experiments.py run --set financebench --system N --llm claude --model claude-opus-5-5
-```
-
-**[ec2]** Qwen2.5-3B on the instance's CPU via Ollama (system A, our test set; this run also gives the E3 step timings):
-
-```bash
-docker compose --profile ollama up -d ollama && docker compose exec ollama ollama pull qwen2.5:3b-instruct
+docker compose up -d ollama ollama-pull && docker compose logs -f ollama-pull
 ```
 
 ```bash
 docker compose run --rm -T api python eval/run_experiments.py run --set v2 --split test --system A --llm ollama-3b
 ```
 
-```bash
-docker compose --profile ollama stop ollama
-```
-
-Then copy the result file to the laptop so it is graded with the others:
-
-**[laptop]**
+**[laptop]** Copy that result file to the laptop, so it is graded with the others:
 
 ```bash
 rsync -av -e "ssh -i ~/.ssh/finqa.pem" "ubuntu@<host>:financial-agent-project/eval/results/v2/A__openai_qwen2.5_3b-instruct.jsonl" eval/results/v2/
 ```
 
-**[laptop]** Closed-book baseline N (added after the main runs). It needs no database, so neither the instance nor the tunnel. Our test set with all three models, then FinanceBench (Haiku on all 150, Qwen on the same 50-question sample):
+Rough times per combination:
 
-```bash
-.venv/bin/python eval/run_experiments.py run --set v2 --split test --system N --llm claude --model claude-haiku-5-5
-```
-
-```bash
-for m in qwen qwen-3b; do .venv/bin/python eval/run_experiments.py run --set v2 --split test --system N --llm $m; done
-```
-
-```bash
-.venv/bin/python eval/run_experiments.py run --set financebench --system N --llm claude --model claude-haiku-5-5
-```
-
-```bash
-for m in qwen qwen-3b; do .venv/bin/python eval/run_experiments.py run --set financebench --system N --llm $m --sample 50; done
-```
-
-N costs a few cents with Haiku (about 100 input tokens per question) and takes well under an hour
-for both Qwen models. Then grade (step 7) and summarize (step 9) as for the other systems.
-
-Rough run times: Haiku 10-30 minutes per combination; Qwen on the Mac 30-60 minutes per combination
-(most of it LLM time, plus the tunnel); Ollama on the CPU about 30 minutes.
+| Model | Time |
+|---|---|
+| Haiku | 10-30 min |
+| Qwen on the Mac | 30-60 min |
+| Ollama on the EC2 CPU | about 30 min |
 
 
 ## 7. Grading and the grader check
 
-**[laptop]** Grade every result file. Number answers are graded by code; "why", FinanceBench and decline answers by the LLM grader (`eval/judge.py`, Haiku 5.5). Already graded answers are not graded again:
+**[laptop]** Grade every result file. Numeric answers are graded by code. "Why" answers, FinanceBench
+answers and declines are graded by an LLM (`eval/judge.py`, Haiku 5.5). Answers already graded are
+skipped:
 
 ```bash
-.venv/bin/python eval/run_experiments.py grade --set v2
+.venv/bin/python eval/run_experiments.py grade --set v2 && .venv/bin/python eval/run_experiments.py grade --set financebench
 ```
 
-```bash
-.venv/bin/python eval/run_experiments.py grade --set financebench
-```
-
-**[laptop]** Grader check: regrade a random sample of the LLM grades with Sonnet 5.5. It prints the agreement and writes `eval/results/grader_check.csv`, whose empty `human` column is for a person:
+**[laptop]** Grader check: Sonnet 5.5 regrades 300 random LLM grades. The command prints the agreement,
+Cohen's kappa and the confusion matrix. It writes them to `eval/results/grader_agreement.json`, and
+writes the sample to `eval/results/grader_check.csv`, whose `human` column is left empty for a person
+to fill in:
 
 ```bash
 .venv/bin/python eval/run_experiments.py agreement --model claude-sonnet-5-5 --limit 300
 ```
 
-`--limit` is the sample size (default 60). It also prints Cohen's kappa and the confusion matrix and
-writes them to `eval/results/grader_agreement.json`.
 
-**[laptop]** A quick table per set:
+## 8. E2-E6: retrieval, latency, load, scaling, updates
 
-```bash
-.venv/bin/python eval/run_experiments.py summary --set v2
-```
-
-
-## 8. E2-E5: retrieval, latency, load and scaling
-
-**E2, retrieval (no LLM).** [laptop, tunnel open] BM25 vs semantic vs hybrid on the correct filing, for both sets. It writes `eval/results/retrieval/v2.json` and `financebench.json`:
+**E2, retrieval (no LLM).** [laptop, tunnel open] BM25 vs semantic vs hybrid on the correct filing.
+Writes `eval/results/retrieval/{v2,financebench}.json`:
 
 ```bash
 .venv/bin/python eval/retrieval_eval.py
 ```
 
-**E3, latency per step.** Nothing extra to run: every system-A answer stores its step timings. The
-report uses the Ollama run on the instance (step 6), where no network sits between the steps.
+**E3, latency per step.** There is nothing to run. Every system-A answer stores its step timings; the
+report uses the Ollama run on EC2 from step 6.
 
-**E4, load test without the LLM.** [ec2] 1, 10 and 50 concurrent users for 30 s each, then name the file after the instance type:
-
-```bash
-docker compose run --rm -T api python eval/load_test.py --users 1 10 50 --seconds 30
-```
+**E4, load test without the LLM.** [ec2] 1, 10 and 50 concurrent users for 30 s each:
 
 ```bash
-mv eval/results/load_test.json eval/results/load_test_c7i.8xlarge.json
+docker compose run --rm -T api python eval/load_test.py --users 1 10 50 --seconds 30 && mv eval/results/load_test.json eval/results/load_test_c7i.8xlarge.json
 ```
 
-To compare instance types: stop the instance [aws], change its type (Actions → Instance settings →
-Change instance type, e.g. t3.large), start it, run `docker compose up -d db`, and repeat these two
-commands with the new name.
-
-**E5, Spark scaling.** [ec2] The text job on 100 fixed filings and the facts job on all 20,609 files, on 1 to 32 cores (about 20 minutes; run it when nothing else uses the cores):
+**E5, Spark scaling.** [ec2] The text job on a fixed sample of 10-Qs and the facts job on all 20,609
+files, each on 1 to 32 cores. It takes about 20 minutes; run it while nothing else is using the
+cores:
 
 ```bash
 nohup bash cloud/scaling_experiment.sh > data/bulk/scaling.log 2>&1 &
@@ -425,63 +372,36 @@ nohup bash cloud/scaling_experiment.sh > data/bulk/scaling.log 2>&1 &
 cp data/bulk/scaling.csv eval/results/
 ```
 
-**E4, HTTP load test on three instance sizes.** The database stays on the c7i.8xlarge; the API
-runs on c7i.large, c7i.xlarge and c7i.2xlarge (2, 4, 8 vCPUs), with the LLM replaced by a stand-in
-(`eval/stub_api.py`). First [aws]: in the instances' security group allow TCP 5432 and 8080 *from the
-security group itself*, and launch the three instances like the first one (30 GB disk is enough).
-The vCPU quota must cover 46 vCPUs (32 + 14); otherwise request an increase or resize the big
-instance to c7i.4xlarge for this test.
-
-[each API instance] Install Docker (`bash cloud/ec2_setup.sh`), copy the code as in step 2, build the
-image, then start the API with one worker per vCPU, pointing at the database's *private* IP:
-
-```bash
-docker run -d --name api -p 8080:8080 -e DATABASE_URL=postgresql://finqa:finqa@<db-private-ip>:5432/finqa -e STUB_LLM_SECONDS=0 finqa uvicorn eval.stub_api:app --host 0.0.0.0 --port 8080 --workers $(nproc)
-```
-
-[ec2, the database instance] Run the load generator against each API instance, without and with a
-5-second LLM wait (restart the API container with `STUB_LLM_SECONDS=5` in between):
-
-```bash
-docker compose run --rm -T api python eval/http_load_test.py --url http://<api-private-ip>:8080 --users 1 10 50 100 250 500 1000 --seconds 60 --name c7i.large_llm0
-```
-
-Results go to `eval/results/load/<name>.json`.
-
-**E6, updates with new filings.** [ec2] Add the 10-Qs filed since the last load and time every step
-(a few minutes; it downloads the SEC bulk files again):
+**E6, update with new filings.** [ec2] Adds the 10-Qs filed since the last load and times every step
+(a few minutes). It downloads SEC's bulk files again and writes `eval/results/update_<date>.csv`. The
+second command counts 10-Qs per filing day, to estimate how busy days get:
 
 ```bash
 nohup bash cloud/update.sh > data/bulk/update.log 2>&1 &
 ```
 
-The step times go to `eval/results/update_<date>.csv`. To count how many 10-Qs the SEC receives per
-day (for the estimate of busy days):
-
 ```bash
 docker compose run --rm -T api python eval/filings_per_day.py data/bulk/submissions.zip
 ```
 
-**[laptop]** Fetch the E4 and E5 files from the instance:
+**[laptop]** Fetch the E4-E6 files:
 
 ```bash
-rsync -av -e "ssh -i ~/.ssh/finqa.pem" "ubuntu@<host>:financial-agent-project/eval/results/load_test_*.json" "ubuntu@<host>:financial-agent-project/eval/results/load" "ubuntu@<host>:financial-agent-project/eval/results/scaling.csv" "ubuntu@<host>:financial-agent-project/eval/results/update_*.csv" "ubuntu@<host>:financial-agent-project/eval/results/filings_per_day.csv" eval/results/
+rsync -av -e "ssh -i ~/.ssh/finqa.pem" "ubuntu@<host>:financial-agent-project/eval/results/load_test_*.json" "ubuntu@<host>:financial-agent-project/eval/results/scaling.csv" "ubuntu@<host>:financial-agent-project/eval/results/update_*.csv" "ubuntu@<host>:financial-agent-project/eval/results/filings_per_day.csv" eval/results/
 ```
 
 
 ## 9. All tables in one file
 
-**[laptop]** Write `eval/RESULTS_v2.md` from everything in `eval/results/`:
+**[laptop]** Write `eval/RESULTS_v2.md` from everything in `eval/results/`. No database or LLM is
+needed. The report and slides take their numbers from this file, and with the committed result
+files it reproduces every table:
 
 ```bash
 .venv/bin/python eval/summarize.py
 ```
 
-This is the file the report and slides take their numbers from. The result files of our runs are
-committed in `eval/results/`, so this command alone reproduces every table without spending
-anything.
-
-Expected headline numbers (our test set: 50 questions; FinanceBench: 150; Haiku: mean of three runs):
+Expected accuracy (our test set: 50 questions; FinanceBench: 150; Haiku: mean ± std of three runs):
 
 | | Haiku 5.5 | Qwen2.5-7B (Mac) | Qwen2.5-3B (Mac) |
 |---|---|---|---|
@@ -495,47 +415,58 @@ Expected headline numbers (our test set: 50 questions; FinanceBench: 150; Haiku:
 | C, FinanceBench | 54.4% ± 1.4 | 23.3% | 23.3% |
 | N, FinanceBench | 21.3% ± 1.3 | 8% | 2% |
 
-Opus 5.5 closed book: 62% on our set, 62.7% on FinanceBench. Qwen2.5-3B on the EC2 CPU (Ollama),
-system A: 54%. Retrieval, hybrid: hit@1 0.50 / MRR 0.61 on our "why" questions (MD&A), hit@10 0.65 /
-MRR 0.40 on FinanceBench. Load test (one process): 285 questions/s at 10 users. Scaling: text job 8.5x
-faster on 32 cores than on 1, facts job 7.0x. Update run: 92 new 10-Qs in 301 s.
+Other headline numbers:
 
-`python eval/error_analysis.py` prints how FinanceBench answers change from version 1 to version 2.
+| Result | Value |
+|---|---|
+| Opus 5.5 closed book (N) | 62% on our set, 62.7% on FinanceBench |
+| Qwen2.5-3B on the EC2 CPU (Ollama), system A | 54% |
+| Retrieval, hybrid, our "why" questions in MD&A | hit@1 0.50, MRR 0.61 |
+| Retrieval, hybrid, FinanceBench | hit@10 0.65, MRR 0.40 |
+| Load test (one process, 10 users) | 285 questions/s |
+| Spark scaling, 32 cores vs 1 | text job 8.5x faster, facts job 7.0x |
+| Update run | 92 new 10-Qs in 301 s |
+| Grader check | 89% agreement with Sonnet, kappa 0.84 |
+
+`.venv/bin/python eval/error_analysis.py` shows how the FinanceBench answers change from version 1 (A)
+to version 2 (A2).
 
 
 ## 10. Serve the app and shut down
 
-**[ec2]** Start the API and the frontend, then open `http://<host>:8501`:
+**[ec2]** Start the app, then open `http://<host>:8501`. The first start pulls the Qwen models, as in
+step 1:
 
 ```bash
 docker compose up -d
 ```
 
-**[ec2]** Before stopping the instance, stop the containers so Postgres shuts down cleanly:
+**[ec2]** Before stopping the instance, stop the containers so that Postgres shuts down cleanly:
 
 ```bash
 docker compose stop
 ```
 
-**[aws]** Instance state → **Stop** (not Terminate). A stopped instance costs only its disk
-(~$0.65/day); the database and the files stay. The public DNS name changes at the next start, so
-update `<host>`, and the "My IP" rules if your own IP changed.
-
-At the end of the project: **Terminate** the instance (this deletes the disk) and delete the S3
-bucket if you made one.
+**[aws]** Instance state → **Stop**, not Terminate. A stopped instance costs only its disk (~$0.65/day).
+At the next start the public DNS name changes, so update `<host>`, and update the "My IP" rules if
+your IP has changed. At the end of the project, **Terminate** the instance (this deletes the disk) and
+delete the S3 bucket.
 
 
 ## What can differ when you rerun
 
-- **LLM answers are not fully deterministic.** Local models run with temperature 0. Claude runs
-  with the API's default sampling, so a rerun can change a few "why" and FinanceBench answers by a
-  point or two. The committed result files are the ones the reported numbers come from.
-- **SEC data grows.** A later run of step 3 finds more filings, and the "latest quarter" questions
-  (M01, M02) move to a newer quarter; rebuild the answer key (step 5) in that case.
-- **Timings depend on the machine.** E3-E5 were measured on c7i.8xlarge in us-east-1 with nothing
-  else running. Laptop runs through the SSH tunnel add network time to every database call.
-- **The grader is an LLM.** Its agreement with a stronger model is in `eval/results/grader_agreement.json`;
-  a person's check of `eval/results/grader_check.csv` is still open.
+- **Claude answers vary.** Local models run at temperature 0; Claude uses the API's default sampling.
+  That is why Haiku runs three times. The committed result files are the ones behind the reported
+  numbers.
+- **SEC data grows.** A later step 3 finds more filings, and M01/M02 move to a newer quarter. In that
+  case rebuild the answer key (step 5).
+- **Timings depend on the machine.** E3-E6 were measured on a c7i.8xlarge in us-east-1 with nothing
+  else running. Laptop runs through the tunnel add network time to every database call. A rerun on
+  30 November gave E5 within 5% of the report (text job 9.2x, facts job 6.8x on 32 cores). E4 came out
+  lower: about 205 questions/s at 10 users instead of 285. About 60% of each E4 request is opening
+  a new database connection, so E4 is sensitive to how fast the machine opens connections.
+- **The grader is an LLM.** Its agreement with Sonnet is in `eval/results/grader_agreement.json`. The
+  human check of `eval/results/grader_check.csv` is still open.
 
 
 ## Versions used
@@ -544,14 +475,14 @@ bucket if you made one.
 |---|---|
 | Python | 3.12 |
 | Postgres + pgvector | `pgvector/pgvector:pg16` image |
-| Ollama | `ollama/ollama:0.6.2` image, `qwen2.5:3b-instruct` |
+| Ollama | `ollama/ollama:0.6.2` image; `qwen2.5:3b-instruct`, `qwen2.5:7b-instruct` |
 | PySpark | 4.3.0 (local mode, Java from Debian's `default-jre-headless`) |
-| fastembed | 0.9.1, model `sentence-transformers/all-MiniLM-L6-v2` (384 dims) |
-| anthropic | 2.9.0; models `claude-haiku-5-5` (system and grader), `claude-sonnet-5-5` (grader check), `claude-opus-5-5` (closed-book check) |
+| fastembed | 0.9.1, `sentence-transformers/all-MiniLM-L6-v2` (384 dims) |
+| anthropic | 2.9.0; `claude-haiku-5-5` (system and grader), `claude-sonnet-5-5` (grader check), `claude-opus-5-5` (closed-book check) |
 | mlx-lm | 0.32.2; `mlx-community/Qwen2.5-7B-Instruct-4bit`, `mlx-community/Qwen2.5-3B-Instruct-4bit` |
 | psycopg / pgvector | 3.3.9 / 0.5.1 |
 | pypdf | 7.1.1 |
 | FastAPI / Streamlit | 0.163.1 / 1.67.0 |
 | EC2 | c7i.8xlarge, Ubuntu 26.04 LTS, 250 GB gp3, us-east-1 |
 
-`requirements.txt` gives minimum versions; the table above is what the reported runs used.
+The `requirements*.txt` files pin these versions.

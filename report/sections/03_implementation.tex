@@ -1,7 +1,7 @@
 \section{Methodology: implementation and deployment}
 \label{sec:implementation}
 
-This chapter describes how the design is implemented and deployed. For further details on the setup
+This section describes how the design is implemented and deployed. For further details on the setup
 and on reproducing every step and experiment, see the file
 \href{https://github.com/Cloud-Computing-group-10/financial-agent-project/blob/feature/cloud-app/REPRODUCE.md}{\code{REPRODUCE.md}}
 in our source code.
@@ -10,7 +10,8 @@ in our source code.
 
 The system is written in Python. \Cref{tab:stack} lists its main components. All LLM calls go through
 one module, so the same workflow code runs with the hosted Claude model, with Qwen on a laptop, or
-with Qwen served on the cloud machine. One Docker image contains the code, Spark and the embedding
+with Qwen served on the cloud machine. The default is Qwen2.5-3B served by Ollama, so trying the
+system costs nothing; Claude, used in our experiments, must be chosen explicitly. One Docker image contains the code, Spark and the embedding
 model, and the same Docker Compose file starts the system on a laptop and on AWS. Automated tests
 check the rules that decide correctness (periods, metric tags, routing, company lookup, passage
 splitting, the formula evaluator and the answer check) and run on every change to the code.
@@ -28,8 +29,8 @@ BeautifulSoup, pypdf & 10-Q web pages and FinanceBench PDFs to text \\
 FastAPI, Streamlit & The HTTP service and the web page \\
 Docker, Docker Compose & One image for every part; the same setup on the laptop and on EC2 \\
 Claude Haiku 5.5 (Anthropic API) & Hosted LLM for the system and for grading \\
-Qwen2.5 3B and 7B & Local LLMs: on a MacBook GPU (mlx-lm) or on the EC2 CPU (Ollama) \\
-pytest, GitHub Actions & 37 automated tests on every push \\
+Qwen2.5 3B and 7B & Open-source LLMs: on a MacBook GPU (mlx-lm) or on the CPU (Ollama, the default) \\
+pytest, GitHub Actions & 39 automated tests on every push \\
 \bottomrule
 \end{tabularx}
 \caption{Main components.}
@@ -51,7 +52,7 @@ step skips work that is already done, so an interrupted run simply continues.
   \node[sp] (fj)    at (3.6,0)   {Spark facts job\\JSON $\to$ Parquet};
   \node[st] (lf)    at (7.2,0)   {Load figures};
   \node[st] (pg)    at (10.8,-1.2) {Postgres\\+ pgvector};
-  \node[st] (man)   at (0,-2.4)  {List of\\140,226 10-Qs};
+  \node[st] (man)   at (0,-2.4)  {List of about\\140,000 10-Qs};
   \node[st] (dl)    at (3.6,-2.4) {Download\\8 requests/s};
   \node[sp] (tj)    at (7.2,-2.4) {Spark text job\\split + embed};
   \draw[arr] (fetch)--(fj); \draw[arr] (fj)--(lf); \draw[arr] (lf)--(pg);
@@ -71,7 +72,7 @@ Step & Time on c7i.8xlarge \\
 Download the SEC bulk files (\code{companyfacts.zip}, \code{submissions.zip}) & under 2 min \\
 Spark facts job: 20,609 company files $\to$ Parquet & 40 s \\
 Load the figures into Postgres & 60 s \\
-List all 10-Qs since 2019 (140,226 filings) & 20 s \\
+List all 10-Qs since 2019 (about 140,000 filings) & 20 s \\
 Download the 10-Qs at 8 requests/s, in 71 batches of 2,000 & about 5 h \\
 Spark text job: split into passages, embed, load & about 8 h (overlaps the download) \\
 \bottomrule
@@ -119,7 +120,7 @@ core.}
 four per core, so that every core stays busy although the files range from a few kilobytes to 30 MB.
 A \code{flatMap} turns each file into rows for the four database tables. The result is kept in memory
 (\code{cache}) because it is used once for each table, and each table is written as a Parquet file.
-The job produces 9,695 companies, 140,436 10-Qs, 3,022,763 figures and 96,950 tag choices in 40
+The job produces 9,695 companies, about 140,000 10-Qs, 3,022,763 figures and 96,950 tag choices in 40
 seconds. Two aggregations (\code{groupBy}) then report how many companies report each metric, and how
 often a later filing reports a different value for the same quarter (62,483 cases). These
 \emph{restatements} are why every figure keeps its filing.
@@ -172,7 +173,7 @@ Data & Size \\
 \midrule
 \code{submissions.zip} & 1.5 GB \\
 \code{companyfacts.zip}, unpacked into one JSON file per company & 19 GB \\
-140,226 downloaded 10-Q documents & 17 GB \\
+About 140,000 downloaded 10-Q documents & 17 GB \\
 Passages with embeddings written by Spark (Parquet) & 8.7 GB \\
 Postgres database & 12 GB \\
 \quad of which passage embeddings (4.55 million $\times$ 384 numbers) & 6.7 GB \\

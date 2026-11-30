@@ -1,14 +1,14 @@
 # The whole service on one machine (your laptop or an EC2 instance):
-#   docker compose up -d --build                                 start Postgres, the API and the frontend
+#   docker compose up -d --build                                 start Postgres, Ollama, the API and the frontend
 #   docker compose run --rm api python -m finqa.ingest --offline  build the database from data/raw
 # Frontend: http://localhost:8501   API: http://localhost:8080/docs
 # (change the host ports with API_PORT / FRONTEND_PORT if they are taken)
-# API keys are read from .env (see .env.example).
+# The default LLM is open-source Qwen2.5-3B in the ollama container: free, no API key. The first start
+# downloads it and Qwen2.5-7B (about 7 GB in all, service ollama-pull). API keys for paid LLMs are read from .env (see .env.example).
 
 services:
   db:
     image: pgvector/pgvector:pg16
-    command: postgres -c max_connections=500   # the default 100 is too few for the 1,000-user load test
     environment:
       POSTGRES_USER: finqa
       POSTGRES_PASSWORD: finqa
@@ -29,7 +29,7 @@ services:
     env_file: .env
     environment:
       DATABASE_URL: postgresql://finqa:finqa@db:5432/finqa
-      FINQA_OPENAI_URL: http://ollama:11434/v1   # local LLM server, if started (profile "ollama")
+      FINQA_OPENAI_URL: http://ollama:11434/v1   # the ollama service below (default LLM)
       FINQA_LOCAL_CONTEXT: "16384"               # = OLLAMA_CONTEXT_LENGTH below; longer prompts are refused, not cut
     ports:
       - "${API_PORT:-8080}:8080"
@@ -39,6 +39,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      ollama:
+        condition: service_started
 
   frontend:
     image: finqa   # same image as the api, built by the api service
@@ -50,15 +52,33 @@ services:
     depends_on:
       - api
 
-  # Optional: Qwen on this machine's CPU (no API).  docker compose --profile ollama up -d ollama
-  # then pull a model once:  docker compose exec ollama ollama pull qwen2.5:3b-instruct
+  # The default LLM: Qwen on this machine's CPU, free and without an API key (preset ollama-3b).
+  # Port 11434 is published so the Python code run outside Docker can use it too.
   ollama:
     image: ollama/ollama:0.6.2
-    profiles: ["ollama"]
     environment:
       OLLAMA_CONTEXT_LENGTH: "16384"   # default is 2048, which would cut the prompts of document QA
+      OLLAMA_NUM_PARALLEL: "1"         # one request at a time: ~3 GB of memory instead of ~7 GB
+      OLLAMA_MAX_LOADED_MODELS: "1"    # 3B and 7B never both in memory
+    ports:
+      - "${OLLAMA_PORT:-11434}:11434"
     volumes:
       - ollama:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 2s
+      retries: 30
+
+  # Downloads Qwen2.5-3B (preset ollama-3b, about 2 GB) and Qwen2.5-7B (preset ollama, about 4.7 GB)
+  # into the ollama volume once, then exits. Later starts only check that they are there.
+  ollama-pull:
+    image: ollama/ollama:0.6.2
+    entrypoint: ["sh", "-c", "ollama pull qwen2.5:3b-instruct && ollama pull qwen2.5:7b-instruct"]
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    depends_on:
+      ollama:
+        condition: service_healthy
 
 volumes:
   pgdata:

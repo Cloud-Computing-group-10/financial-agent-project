@@ -1,11 +1,8 @@
 """Spark job: turn the SEC bulk XBRL facts (every filer) into Parquet tables for Postgres.
 
-On one machine (Spark uses N cores; leave out --cores to use all of them):
+Spark in local mode on one machine (leave out --cores to use all of them):
   python spark/facts_job.py --input data/bulk/companyfacts --output data/bulk/parquet \\
       --tickers data/bulk/company_tickers.json --cores 16
-On EMR (see docs/CLOUD.md):
-  spark-submit --py-files finqa.zip spark/facts_job.py --input s3://BUCKET/companyfacts \\
-      --output s3://BUCKET/parquet --tickers s3://BUCKET/company_tickers.json
 
 Input: a folder of companyfacts JSON files, one per company (the unzipped companyfacts.zip).
 Spark reads the files in parallel and runs finqa.facts.extract_company() on each one, the same
@@ -110,12 +107,11 @@ def write_reports(spark: SparkSession, output: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--input", required=True, help="folder with companyfacts JSON files (local or s3://)")
-    parser.add_argument("--output", required=True, help="folder for the Parquet tables (local or s3://)")
+    parser.add_argument("--input", required=True, help="folder with companyfacts JSON files")
+    parser.add_argument("--output", required=True, help="folder for the Parquet tables")
     parser.add_argument("--tickers", help="SEC company_tickers.json, to add tickers to the companies")
     parser.add_argument("--first-year", type=int, default=2019, help="first 10-Q year to keep")
-    parser.add_argument("--last-year", type=int, default=2100, help="last 10-Q year to keep")
-    parser.add_argument("--cores", type=int, help="run locally on this many cores (default: all, or the cluster)")
+    parser.add_argument("--cores", type=int, help="number of cores (default: all)")
     parser.add_argument("--driver-memory", default="8g")
     args = parser.parse_args()
 
@@ -127,7 +123,7 @@ def main() -> None:
         builder = builder.master(f"local[{args.cores}]")
     spark = builder.getOrCreate()
     tickers = spark.sparkContext.broadcast(read_tickers(spark, args.tickers))
-    years = (args.first_year, args.last_year)
+    years = (args.first_year, 9999)  # (first, last) year of the 10-Qs to keep
 
     # wholeTextFiles makes only 2 partitions unless told otherwise; ask for several per core.
     files = spark.sparkContext.wholeTextFiles(f"{args.input.rstrip('/')}/*.json",

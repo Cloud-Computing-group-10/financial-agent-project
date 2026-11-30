@@ -52,7 +52,7 @@ finqa/                     all the system code
   companies.py             finds the company a question is about (ticker, alias, name)
   text.py                  turns 10-Q HTML into sections and passages
   search.py                passage search (keyword / semantic / hybrid)
-  llm.py                   all LLM calls (Claude, HKUST gateway, ChatGPT, local Qwen)
+  llm.py                   all LLM calls (Claude, Qwen via Ollama or mlx)
   parse.py                 step 1: question -> fields (LLM) + checks
   workflow.py              router + structured paths: SQL lookup, "why" search, checks, answer with sources
   docqa.py                 document QA path: search one filing, cited answer, formulas computed by code
@@ -84,7 +84,7 @@ You need Docker and Python 3.12.
 cp .env.example .env
 ```
 
-Put your API key(s) in `.env`: `ANTHROPIC_API_KEY` for Claude (default), `HKUST_API_KEY` for the free HKUST gateway (`--llm hkust`), `OPENAI_API_KEY` for ChatGPT. Also set `SEC_USER_AGENT` to your name and email; SEC asks for this on downloads.
+Set `SEC_USER_AGENT` in `.env` to your name and email; SEC asks for this on downloads. No API key is needed: the default LLM is open-source Qwen2.5-3B, served free by the `ollama` container (preset `ollama-3b`; preset `ollama` is Qwen2.5-7B in the same container). `ANTHROPIC_API_KEY` is only needed for Claude (`--llm claude`, used in the experiments).
 
 ### Run everything in Docker
 
@@ -96,7 +96,7 @@ docker compose up -d --build
 docker compose run --rm api python -m finqa.ingest
 ```
 
-The second command downloads the SEC files for the 5 pilot companies (about 70 MB, only the first time) and builds the database. Then open http://localhost:8501 for the frontend, or http://localhost:8080/docs for the API. If a port is taken on your machine, set `API_PORT` / `FRONTEND_PORT`, e.g. `API_PORT=8765 docker compose up -d`.
+The first command also starts Ollama and downloads Qwen2.5-3B and Qwen2.5-7B once (about 7 GB; `docker compose logs -f ollama-pull` shows the progress). The second command downloads the SEC files for the 5 pilot companies (about 70 MB, only the first time) and builds the database. Then open http://localhost:8501 for the frontend, or http://localhost:8080/docs for the API. If a port is taken on your machine, set `API_PORT` / `FRONTEND_PORT`, e.g. `API_PORT=8765 docker compose up -d`.
 
 ### Run the Python code directly (for development)
 
@@ -151,7 +151,7 @@ What is loaded where:
 | Data | Laptop (pilot) | Cloud database (docs/CLOUD.md) |
 |---|---|---|
 | Companies | 5 | 9,695 (every filer with a 10-Q since 2019) |
-| 10-Q filings / figures | 30 / 850 (2022-2023) | 140,436 / 3.0 million (2019 to today) |
+| 10-Q filings / figures | 30 / 850 (2022-2023) | about 140,000 / 3.0 million (2019 to today) |
 | 10-Q text | 15 filings, all sections | MD&A of every 10-Q; all sections for the 10 evaluation companies (`EVAL_COMPANIES`) |
 | FinanceBench filings | – | 84 PDFs (64 10-Ks, 8 10-Qs, 12 earnings releases / 8-Ks), 43,351 page passages |
 
@@ -193,7 +193,7 @@ SEC publishes `companyfacts.zip` (about 1.4 GB zipped): one companyfacts JSON pe
 .venv/bin/python -m finqa.load_bulk facts data/bulk/parquet
 ```
 
-`load_bulk` loads new companies completely; for companies already in the database it only adds the 10-Qs filed after the newest filing it has (an update run, 5.5). You can try the job on the pilot files: `--input data/raw --first-year 2022 --last-year 2023` gives the same 850 figures as the pilot ingest. Add `--cores N` to use N cores (default: all).
+`load_bulk` loads new companies completely; for companies already in the database it only adds the 10-Qs filed after the newest filing it has (an update run, 5.5). Add `--cores N` to use N cores (default: all).
 
 ### 5.3 Bulk text (every filer's 10-Qs) with Spark
 
@@ -241,7 +241,7 @@ Command:
 ```
 
 Options:
-- `--llm qwen` uses the local model instead of Claude
+- `--llm claude` uses Claude instead of the free default (Qwen2.5-3B via Ollama); `--llm qwen` uses Qwen on the Mac's GPU
 - `--json` prints the full result including the trace
 - `--baseline` runs the baseline instead of the workflow
 
@@ -339,20 +339,17 @@ Choose the model with `--llm` (and optionally `--model`) on the CLI and the eval
 
 | --llm | runs on | default model |
 |---|---|---|
-| claude (default) | Anthropic API | claude-opus-5-5 |
-| hkust | HKUST GenAI gateway (key in HKUST_API_KEY, free for students) | gpt-4o-mini |
-| chatgpt | OpenAI API (key in OPENAI_API_KEY) | gpt-4.1 |
-| qwen / mlx | your Mac (mlx-lm) | mlx-community/Qwen2.5-7B-Instruct-4bit |
-| qwen-3b | your Mac (mlx-lm) | mlx-community/Qwen2.5-3B-Instruct-4bit |
-| qwen-14b | your Mac (mlx-lm) | mlx-community/Qwen2.5-14B-Instruct-4bit |
-| ollama / openai | an OpenAI-compatible server, e.g. the `ollama` service in docker-compose.yml (CPU) | qwen2.5:7b-instruct |
-| ollama-3b | the same server | qwen2.5:3b-instruct |
+| ollama-3b (default) | the `ollama` service in docker-compose.yml (CPU), free, no key | qwen2.5:3b-instruct |
+| ollama | the same server, free, no key | qwen2.5:7b-instruct |
+| qwen | your Mac's GPU (mlx-lm) | mlx-community/Qwen2.5-7B-Instruct-4bit |
+| qwen-3b | your Mac's GPU (mlx-lm) | mlx-community/Qwen2.5-3B-Instruct-4bit |
+| claude | Anthropic API (paid) | claude-opus-5-5 |
 
-Example: `--llm claude --model claude-haiku-5-5` (the model used for every reported Claude run). You can also set `FINQA_LLM` and `FINQA_MODEL` as environment variables.
+Example: `--llm claude --model claude-haiku-5-5` (the model used for every reported Claude run). You can also set `FINQA_LLM` and `FINQA_MODEL` as environment variables. The default is the free `ollama-3b` so that trying the system never costs anything; every paid model has to be chosen explicitly.
 
 Differences between the backends:
 - Claude uses the API's structured outputs, so the JSON is always valid. This adds about 600 input tokens per call on the API side.
-- ChatGPT, Ollama and other OpenAI-compatible servers use JSON mode plus the same validation as the local models (next point).
+- Ollama is called through its OpenAI-compatible endpoint (`FINQA_OPENAI_URL`), with JSON mode plus the same validation as mlx (next point).
 - Local models get a short JSON "shape" in the prompt. Their reply is validated with the same Pydantic model, and if it is invalid the model gets one retry showing its error.
 - Local models have a 32k token context (`FINQA_LOCAL_CONTEXT`, 16k for the Ollama container). A prompt that doesn't fit is refused, never cut.
 
@@ -370,8 +367,6 @@ eval/
   judge.py                     LLM grader for free-text answers
   retrieval_eval.py            BM25 vs semantic vs hybrid search, no LLM (8.5)
   load_test.py                 concurrent users against the pipeline in one process, no LLM (E4)
-  stub_api.py                  the HTTP API with a stand-in LLM, for the HTTP load test (E4)
-  http_load_test.py            1-1,000 users against the HTTP API (E4)
   filings_per_day.py           10-Qs the SEC receives per day (E6)
   error_analysis.py            FinanceBench: workflow v1 vs v2, by the causes in fb_error_causes.json
   summarize.py                 all result tables -> RESULTS_v2.md
@@ -425,10 +420,10 @@ C always gets the correct filing, which favours it. (The plan also had a baselin
 ```
 
 ```bash
-.venv/bin/python eval/run_experiments.py run --set financebench --system C --llm hkust
+.venv/bin/python eval/run_experiments.py run --set financebench --system C --llm qwen
 ```
 
-Options: `--split test|dev`, `--limit N`, `--sample N` (a fixed random sample, seed 0, the same for every system), `--repeat N` (run number: runs 2, 3, ... are saved as `__r2`, `__r3` next to run 1; every Haiku combination ran three times for the error bars). Every answer is appended to `eval/results/<set>/<system>__<model>.jsonl` right away, so a stopped run continues where it stopped and nothing is paid twice. Run the experiments where the cloud database is (or through an SSH tunnel to it, see docs/CLOUD.md), after the bulk pipeline has finished, so latency is not distorted by Spark.
+Options: `--split test|dev`, `--limit N`, `--repeat N` (run number: runs 2, 3, ... are saved as `__r2`, `__r3` next to run 1; every Haiku combination ran three times for the error bars). Every answer is appended to `eval/results/<set>/<system>__<model>.jsonl` right away, so a stopped run continues where it stopped and nothing is paid twice. Run the experiments where the cloud database is (or through an SSH tunnel to it, see docs/CLOUD.md), after the bulk pipeline has finished, so latency is not distorted by Spark.
 
 ### 8.4 Grading and summary
 
@@ -458,17 +453,17 @@ Every result row also stores the step timings of system A (`timings`: llm_parse,
 .venv/bin/python eval/retrieval_eval.py
 ```
 
-BM25 vs semantic vs hybrid search over the correct filing. On the v2 "why" questions a hit is a passage containing an evidence phrase (searched in MD&A, the workflow's first round, and in the whole filing). On FinanceBench a hit is a passage from one of the question's evidence pages. It reports hit@1/3/5/10, MRR@10 and search time, and prints the top scores of the dev questions to calibrate `THRESHOLDS`. `--terms` adds the parser's search terms to the query (one LLM call per question).
+BM25 vs semantic vs hybrid search over the correct filing. On the v2 "why" questions a hit is a passage containing an evidence phrase (searched in MD&A, the workflow's first round, and in the whole filing). On FinanceBench a hit is a passage from one of the question's evidence pages. It reports hit@1/3/5/10, MRR@10 and search time, and prints the top scores of the dev questions to calibrate `THRESHOLDS`.
 
 ## 9. Web API
 
 The API is what the frontend and any other client use:
 
 ```bash
-curl -s localhost:8080/ask -H 'content-type: application/json' -d '{"question": "What was 3M revenue in Q2 2023?", "llm": "claude"}'
+curl -s localhost:8080/ask -H 'content-type: application/json' -d '{"question": "What was 3M revenue in Q2 2023?"}'
 ```
 
-Fields: `question`, `method` (semantic / bm25 / hybrid), `llm` (a preset), `model` (optional model id). `GET /health` shows the configured LLM and the presets. Interactive docs are at `/docs`. Inside Docker, local Qwen via mlx doesn't work (Linux, no Apple GPU); use Claude, HKUST or an Ollama server there.
+Fields: `question`, `method` (semantic / bm25 / hybrid), `llm` (a preset), `model` (optional model id). Without `llm` the server's default is used (free `ollama-3b` unless `FINQA_LLM` says otherwise). `GET /health` shows the default LLM and `models`, the choices that work right now (the Qwen models once Ollama has them, Claude Haiku once `ANTHROPIC_API_KEY` is set); the web page offers exactly these. Interactive docs are at `/docs`. Inside Docker, local Qwen via mlx doesn't work (Linux, no Apple GPU); use the Ollama presets or Claude there.
 
 
 ## 10. Limitations and known issues
@@ -486,7 +481,8 @@ Fields: `question`, `method` (semantic / bm25 / hybrid), `llm` (a preset), `mode
 ## 11. Troubleshooting
 
 - `llm.available()` is False or the API answers "Could not resolve authentication method": the API key is missing. Put it in `.env`; inside Docker, the containers only see `.env`, not your shell.
-- "credit balance is too low" means the Anthropic account has no credits. Top up, then rerun the same eval command (it resumes).
+- "credit balance is too low" means the Anthropic account has no credits. Use the free default (`ollama-3b`, or remove `FINQA_LLM=claude` from `.env`), or top up and rerun the same eval command (it resumes).
+- "model not found" from Ollama: the model is still downloading or was never pulled. Check `docker compose logs ollama-pull`, or run `docker compose up ollama-pull`. The model list on the web page is empty until the download is done.
 - `connection refused` on port 5432: Postgres is not running. Start it with `docker compose up -d db`.
 - A port is already taken when starting Docker Compose: set `API_PORT`, `FRONTEND_PORT` (e.g. `API_PORT=8765 docker compose up -d`).
 - `pypdf` complains that `cryptography` is missing: some FinanceBench PDFs are encrypted. Install `pypdf[crypto]` (in requirements.txt).

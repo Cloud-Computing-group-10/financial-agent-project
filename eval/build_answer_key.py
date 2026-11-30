@@ -95,8 +95,9 @@ def filing_lines(doc: dict) -> list[str]:
 def document(conn, company_id: int, period: str) -> dict | None:
     if period == "latest":
         return conn.execute(SQL_LATEST_DOC, {"company_id": company_id, "need_text": False}).fetchone()
-    return conn.execute("SELECT * FROM documents WHERE company_id = %s AND period = %s",
-                        (company_id, period)).fetchone()
+    # the 10-Q from SEC, not a FinanceBench PDF of the same quarter (3M's Q2 2023 10-Q is in both)
+    return conn.execute("SELECT * FROM documents WHERE company_id = %s AND period = %s "
+                        "AND accession NOT LIKE 'financebench:%%'", (company_id, period)).fetchone()
 
 
 # The year-to-date figure just before a derived quarter: same start of year, ending earlier

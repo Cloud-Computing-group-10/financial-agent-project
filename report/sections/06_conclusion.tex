@@ -3,7 +3,7 @@
 We built a question-answering system for SEC filings in which the LLM only interprets the question
 and phrases the answer, while SQL, search and code find every number, compute every change and check
 every citation. A Spark pipeline on one AWS machine loaded the figures and 10-Q text of every SEC filer
-since 2019 into one database: 9,695 companies, 140,436 10-Qs, 3.0 million figures and 4.55 million
+since 2019 into one database: 9,695 companies, about 140,000 10-Qs, 3.0 million figures and 4.55 million
 passages. New filings are added in minutes.
 
 On quarterly numbers the workflow is far more accurate than simple RAG (96\% against 69\% with Claude
